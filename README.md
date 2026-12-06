@@ -30,4 +30,4 @@ The Base44 deployment imports this frontend's verified static production build. 
 - Speech is cancelled when leaving a lesson step.
 - Focus completion updates run outside the timer's state updater.
 
-Progress stays in the current browser. The streak and weekly visual remain simple prototype indicators rather than a complete dated activity history.
+Progress stays in the current browser. Streaks and the seven-day chart use recorded local calendar dates from lesson and focus completions. Older totals are preserved, but historical activity dates are not invented. Focus sessions use elapsed time, catch up after background-tab throttling, and continue while navigating within the app; a full reload closes an unfinished timer.

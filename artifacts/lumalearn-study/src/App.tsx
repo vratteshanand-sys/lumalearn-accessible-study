@@ -1,6 +1,7 @@
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Route, Switch, Link, useLocation, Router as WouterRouter } from 'wouter';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { currentStreak, localDay, recentActivity, remainingSeconds, validActivityDays } from '@/lib/activity';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -16,6 +17,7 @@ type ProgressState = {
   practiceCorrect: number;
   practiceAnswered: number;
   streak: number;
+  activityDays: string[];
   sessions: number;
   totalFocusMinutes: number;
   textSize: TextSize;
@@ -23,7 +25,7 @@ type ProgressState = {
 };
 
 const initialProgress: ProgressState = {
-  completedLessons: [], practiceCorrect: 0, practiceAnswered: 0, streak: 0,
+  completedLessons: [], activityDays: [], practiceCorrect: 0, practiceAnswered: 0, streak: 0,
   sessions: 0, totalFocusMinutes: 0, textSize: 'normal', reducedMotion: false,
 };
 const queryClient = new QueryClient();
@@ -42,7 +44,7 @@ function useLocalProgress() {
       return {
         completedLessons: Array.isArray(saved.completedLessons) && saved.completedLessons.includes(1) ? [1] : [],
         practiceAnswered: answered, practiceCorrect: Math.min(count(saved.practiceCorrect), answered),
-        streak: count(saved.streak), sessions: count(saved.sessions), totalFocusMinutes: count(saved.totalFocusMinutes),
+        activityDays: validActivityDays(saved.activityDays), streak: currentStreak(validActivityDays(saved.activityDays)), sessions: count(saved.sessions), totalFocusMinutes: count(saved.totalFocusMinutes),
         textSize: saved.textSize === 'large' ? 'large' : 'normal', reducedMotion: saved.reducedMotion === true,
       };
     } catch { return initialProgress; }
@@ -52,7 +54,17 @@ function useLocalProgress() {
     document.documentElement.classList.toggle('text-large', progress.textSize === 'large');
     document.documentElement.classList.toggle('reduce-motion', progress.reducedMotion);
   }, [progress]);
-  const update = useCallback((change: Partial<ProgressState>) => setProgress((current) => ({ ...current, ...change })), []);
+  const update = useCallback((change: Partial<ProgressState>) => setProgress((current) => {
+    const isActivity = 'completedLessons' in change || 'sessions' in change;
+    const activityDays = isActivity ? [...new Set([...current.activityDays, localDay()])].sort() : current.activityDays;
+    return { ...current, ...change, activityDays, streak: currentStreak(activityDays) };
+  }), []);
+  useEffect(() => {
+    const refresh = () => setProgress((current) => ({ ...current, streak: currentStreak(current.activityDays) }));
+    const timer = window.setInterval(refresh, 60_000);
+    window.addEventListener('focus', refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); };
+  }, []);
   return { progress, update, setProgress };
 }
 
@@ -141,7 +153,7 @@ function HomePage({ progress }: { progress: ProgressState }) {
     </section>
     <div className="mt-8 grid gap-8 lg:grid-cols-[1.3fr_.7fr]">
       <section className="fade-up delay-1" aria-labelledby="today-plan-heading">
-        <div className="mb-4 flex items-end justify-between"><div><p className="eyebrow">Your rhythm</p><h2 id="today-plan-heading" className="mt-1 font-display text-3xl font-semibold">Today's gentle plan</h2></div><span className="rounded-full bg-[hsl(var(--secondary)/.48)] px-3 py-1 text-xs font-bold text-[hsl(var(--foreground))]">1 of 3 steps</span></div>
+        <div className="mb-4 flex items-end justify-between"><div><p className="eyebrow">Your rhythm</p><h2 id="today-plan-heading" className="mt-1 font-display text-3xl font-semibold">Today's gentle plan</h2></div><span className="rounded-full bg-[hsl(var(--secondary)/.48)] px-3 py-1 text-xs font-bold text-[hsl(var(--foreground))]">{done ? '3 of 3 steps' : '1 of 3 steps'}</span></div>
         <div className="surface rounded-2xl p-5 sm:p-7">
           {[{ title: 'Arrive', detail: 'Choose a quiet place and set your intention.', icon: Brain, complete: true }, { title: 'Learn one idea', detail: 'A short lesson on finding the main idea.', icon: BookOpen, complete: done }, { title: 'Reflect', detail: 'Answer one question and notice what clicked.', icon: Lightbulb, complete: done }].map((item, index) => <div className={`step relative flex gap-4 pb-7 last:pb-0 ${item.complete ? 'completed' : index === 1 ? 'current' : ''}`} key={item.title}><span className="step-line" /><span className="step-marker">{item.complete ? <Check size={16} aria-hidden="true" /> : index + 1}</span><div className="pt-0.5"><p className="font-semibold">{item.title}</p><p className="mt-1 text-sm leading-6 text-[hsl(var(--muted-foreground))]">{item.detail}</p></div></div>)}
         </div>
@@ -180,17 +192,18 @@ function StudyPage({ progress, update }: { progress: ProgressState; update: (cha
   };
   useEffect(() => {
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    setIsSpeaking(false);
     return () => { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); };
   }, [step]);
   const speak = () => {
     if (!('speechSynthesis' in window)) return;
     if (isSpeaking) { window.speechSynthesis.cancel(); setIsSpeaking(false); return; }
-    const utterance = new SpeechSynthesisUtterance(`${section.title}. ${section.body}. Helpful note: ${section.tip}`);
+    const utterance = new SpeechSynthesisUtterance(step === 0 ? 'Let’s make one idea feel clearer. In this short lesson, you will learn a simple way to spot the main idea in a paragraph. You can take your time, reread anything, and skip back whenever you need.' : `${section.title}. ${section.body}. Helpful note: ${section.tip}`);
     utterance.onend = () => setIsSpeaking(false);
     utterance.onerror = () => setIsSpeaking(false);
     window.speechSynthesis.speak(utterance); setIsSpeaking(true);
   };
-  const completeLesson = () => { update({ completedLessons: progress.completedLessons.includes(1) ? progress.completedLessons : [...progress.completedLessons, 1], streak: progress.streak || 1 }); setStep(3); };
+  const completeLesson = () => { update({ completedLessons: progress.completedLessons.includes(1) ? progress.completedLessons : [...progress.completedLessons, 1] }); setStep(3); };
   const next = () => { if (step === 2 && answer !== 'B') return; if (step === 2) completeLesson(); else setStep((current) => Math.min(current + 1, 3)); };
   return <div className="page-wrap">
     <div className="mb-7 flex flex-wrap items-center justify-between gap-4"><div><p className="eyebrow">Free module · reading skills</p><h1 className="mt-2 font-display text-4xl font-semibold">Find the main idea</h1></div><span className="rounded-full border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 py-2 text-xs font-semibold text-[hsl(var(--muted-foreground))]">Step {isComplete ? 3 : step + 1} of 3</span></div>
@@ -206,30 +219,62 @@ function StudyPage({ progress, update }: { progress: ProgressState; update: (cha
   </div>;
 }
 
-function FocusPage({ progress, update }: { progress: ProgressState; update: (change: Partial<ProgressState>) => void }) {
+function useFocusTimer(onComplete: (duration: number) => void) {
   const [duration, setDuration] = useState(10);
   const [seconds, setSeconds] = useState(600);
   const [running, setRunning] = useState(false);
   const [finished, setFinished] = useState(false);
+  const deadline = useRef<number | null>(null);
+  const remaining = useRef(600_000);
+  const complete = useRef(onComplete);
+  complete.current = onComplete;
   useEffect(() => {
     if (!running) return;
-    const timer = window.setInterval(() => setSeconds((value) => Math.max(0, value - 1)), 1000);
-    return () => window.clearInterval(timer);
-  }, [running]);
-  useEffect(() => {
-    if (!running || seconds !== 0) return;
-    setRunning(false);
-    setFinished(true);
-    update({ sessions: progress.sessions + 1, totalFocusMinutes: progress.totalFocusMinutes + duration, streak: progress.streak || 1 });
-  }, [running, seconds, duration, progress.sessions, progress.totalFocusMinutes, progress.streak, update]);
-  const setTimer = (minutes: number) => { setDuration(minutes); setSeconds(minutes * 60); setRunning(false); setFinished(false); };
-  const reset = () => { setSeconds(duration * 60); setRunning(false); setFinished(false); };
+    const tick = () => {
+      if (deadline.current === null) return;
+      const left = remainingSeconds(deadline.current, Date.now());
+      setSeconds(left);
+      if (left === 0) {
+        deadline.current = null; // Claim completion before calling out: exactly once.
+        remaining.current = 0;
+        setRunning(false);
+        setFinished(true);
+        complete.current(duration);
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 250);
+    document.addEventListener('visibilitychange', tick);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
+  }, [running, duration]);
+  const toggle = () => {
+    if (deadline.current !== null) {
+      remaining.current = Math.max(0, deadline.current - Date.now());
+      if (remaining.current === 0) return; // Let tick record an expired session.
+      deadline.current = null;
+      setSeconds(Math.ceil(remaining.current / 1000));
+      setRunning(false);
+    } else {
+      deadline.current = Date.now() + remaining.current;
+      setRunning(true);
+    }
+  };
+  const setTimer = (minutes: number) => {
+    deadline.current = null;
+    remaining.current = minutes * 60_000;
+    setDuration(minutes); setSeconds(minutes * 60); setRunning(false); setFinished(false);
+  };
+  return { duration, seconds, running, finished, toggle, setTimer, reset: () => setTimer(duration) };
+}
+
+function FocusPage({ progress, timer }: { progress: ProgressState; timer: ReturnType<typeof useFocusTimer> }) {
+  const { duration, seconds, running, finished, toggle, setTimer, reset } = timer;
   const minutes = Math.floor(seconds / 60).toString().padStart(2, '0');
   const secs = (seconds % 60).toString().padStart(2, '0');
   const timerProgress = `${Math.max(0, Math.min(100, ((duration * 60 - seconds) / (duration * 60)) * 100))}%`;
   return <div className="page-wrap">
     <div className="mx-auto max-w-4xl"><p className="eyebrow">A kinder kind of timer</p><h1 className="mt-2 font-display text-4xl font-semibold sm:text-5xl">Focus on one thing.</h1><p className="mt-3 max-w-xl text-base leading-7 text-[hsl(var(--muted-foreground))]">A quiet container for your attention. Pausing is allowed. Starting again is allowed too.</p>
-      {finished ? <section className="surface fade-up mt-10 rounded-3xl p-8 text-center sm:p-14" aria-live="polite"><span className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-[hsl(var(--secondary))]"><CheckCircle2 size={32} className="text-[hsl(var(--primary))]" aria-hidden="true" /></span><p className="eyebrow mt-6">You kept a promise to yourself</p><h2 className="mt-3 font-display text-4xl font-semibold">That was {duration} minutes well spent.</h2><p className="mx-auto mt-4 max-w-md leading-7 text-[hsl(var(--muted-foreground))]">Take a breath before you choose what comes next. The work counts, even if it felt small.</p><div className="mt-8 flex justify-center gap-3"><button className="button-primary" onClick={reset} data-testid="button-focus-again"><RotateCcw size={18} aria-hidden="true" />Another round</button><Link className="button-secondary" href="/progress" data-testid="link-focus-progress">See progress</Link></div></section> : <div className="surface mt-10 grid items-center gap-8 rounded-3xl p-6 sm:p-10 lg:grid-cols-[1fr_1.1fr]"><div className="text-center lg:order-2"><div className="timer-ring mx-auto" style={{ '--timer-progress': timerProgress } as CSSProperties} aria-label={`${minutes} minutes and ${secs} seconds remaining`}><span className="text-5xl font-bold tracking-tight">{minutes}:{secs}</span><span className="mt-2 text-sm text-[hsl(var(--muted-foreground))]">{running ? 'In focus' : 'Ready when you are'}</span></div><div className="mt-7 flex justify-center gap-3"><button className="button-primary min-w-32" onClick={() => setRunning((value) => !value)} data-testid="button-focus-toggle">{running ? <><Pause size={18} aria-hidden="true" />Pause</> : <><Play size={18} aria-hidden="true" />Start focus</>}</button><button className="button-secondary !min-h-[3.25rem] !px-4" onClick={reset} aria-label="Reset focus timer" data-testid="button-focus-reset"><TimerReset size={18} aria-hidden="true" /></button></div></div><div><p className="eyebrow">Choose your container</p><h2 className="mt-2 font-display text-3xl font-semibold">How much feels doable?</h2><div className="mt-6 grid grid-cols-2 gap-3"><button onClick={() => setTimer(10)} className={`rounded-2xl border p-4 text-left transition-transform hover:-translate-y-0.5 ${duration === 10 ? 'border-[hsl(var(--primary))] bg-[hsl(var(--primary)/.08)]' : 'border-[hsl(var(--border))]'}`} aria-pressed={duration === 10} data-testid="button-duration-10"><p className="text-xl font-bold">10 min</p><p className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">A small start</p></button><button onClick={() => setTimer(25)} className={`rounded-2xl border p-4 text-left transition-transform hover:-translate-y-0.5 ${duration === 25 ? 'border-[hsl(var(--primary))] bg-[hsl(var(--primary)/.08)]' : 'border-[hsl(var(--border))]'}`} aria-pressed={duration === 25} data-testid="button-duration-25"><p className="text-xl font-bold">25 min</p><p className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">A deeper dive</p></button></div><div className="mt-7 flex gap-3 rounded-2xl bg-[hsl(var(--secondary)/.3)] p-4"><Lightbulb size={19} className="mt-0.5 shrink-0 text-[hsl(var(--primary))]" aria-hidden="true" /><p className="text-sm leading-6">Before you start, name the one task you want to give your attention to.</p></div></div></div>}
+      {finished ? <section className="surface fade-up mt-10 rounded-3xl p-8 text-center sm:p-14" aria-live="polite"><span className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-[hsl(var(--secondary))]"><CheckCircle2 size={32} className="text-[hsl(var(--primary))]" aria-hidden="true" /></span><p className="eyebrow mt-6">You kept a promise to yourself</p><h2 className="mt-3 font-display text-4xl font-semibold">That was {duration} minutes well spent.</h2><p className="mx-auto mt-4 max-w-md leading-7 text-[hsl(var(--muted-foreground))]">Take a breath before you choose what comes next. The work counts, even if it felt small.</p><div className="mt-8 flex justify-center gap-3"><button className="button-primary" onClick={reset} data-testid="button-focus-again"><RotateCcw size={18} aria-hidden="true" />Another round</button><Link className="button-secondary" href="/progress" data-testid="link-focus-progress">See progress</Link></div></section> : <div className="surface mt-10 grid items-center gap-8 rounded-3xl p-6 sm:p-10 lg:grid-cols-[1fr_1.1fr]"><div className="text-center lg:order-2"><div className="timer-ring mx-auto" style={{ '--timer-progress': timerProgress } as CSSProperties} aria-label={`${minutes} minutes and ${secs} seconds remaining`}><span className="text-5xl font-bold tracking-tight">{minutes}:{secs}</span><span className="mt-2 text-sm text-[hsl(var(--muted-foreground))]">{running ? 'In focus' : 'Ready when you are'}</span></div><div className="mt-7 flex justify-center gap-3"><button className="button-primary min-w-32" onClick={toggle} data-testid="button-focus-toggle">{running ? <><Pause size={18} aria-hidden="true" />Pause</> : <><Play size={18} aria-hidden="true" />Start focus</>}</button><button className="button-secondary !min-h-[3.25rem] !px-4" onClick={reset} aria-label="Reset focus timer" data-testid="button-focus-reset"><TimerReset size={18} aria-hidden="true" /></button></div></div><div><p className="eyebrow">Choose your container</p><h2 className="mt-2 font-display text-3xl font-semibold">How much feels doable?</h2><div className="mt-6 grid grid-cols-2 gap-3"><button onClick={() => setTimer(10)} className={`rounded-2xl border p-4 text-left transition-transform hover:-translate-y-0.5 ${duration === 10 ? 'border-[hsl(var(--primary))] bg-[hsl(var(--primary)/.08)]' : 'border-[hsl(var(--border))]'}`} aria-pressed={duration === 10} data-testid="button-duration-10"><p className="text-xl font-bold">10 min</p><p className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">A small start</p></button><button onClick={() => setTimer(25)} className={`rounded-2xl border p-4 text-left transition-transform hover:-translate-y-0.5 ${duration === 25 ? 'border-[hsl(var(--primary))] bg-[hsl(var(--primary)/.08)]' : 'border-[hsl(var(--border))]'}`} aria-pressed={duration === 25} data-testid="button-duration-25"><p className="text-xl font-bold">25 min</p><p className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">A deeper dive</p></button></div><div className="mt-7 flex gap-3 rounded-2xl bg-[hsl(var(--secondary)/.3)] p-4"><Lightbulb size={19} className="mt-0.5 shrink-0 text-[hsl(var(--primary))]" aria-hidden="true" /><p className="text-sm leading-6">Before you start, name the one task you want to give your attention to.</p></div></div></div>}
       <div className="mt-5 flex items-center justify-between text-sm text-[hsl(var(--muted-foreground))]"><span className="flex items-center gap-2"><Sparkles size={16} aria-hidden="true" />{progress.sessions} completed {progress.sessions === 1 ? 'session' : 'sessions'}</span><span>{progress.totalFocusMinutes} total minutes</span></div>
     </div>
   </div>;
@@ -237,13 +282,13 @@ function FocusPage({ progress, update }: { progress: ProgressState; update: (cha
 
 function ProgressPage({ progress, update }: { progress: ProgressState; update: (change: Partial<ProgressState>) => void }) {
   const accuracy = progress.practiceAnswered ? Math.round((progress.practiceCorrect / progress.practiceAnswered) * 100) : 0;
-  const bars = useMemo(() => [0, 0, 0, 0, 0, 0, progress.sessions ? 1 : 0], [progress.sessions]);
+  const bars = recentActivity(progress.activityDays);
   return <div className="page-wrap">
     <div className="mb-8"><p className="eyebrow">Your path, not a score</p><h1 className="mt-2 font-display text-4xl font-semibold sm:text-5xl">Notice how far you’ve come.</h1><p className="mt-3 max-w-xl leading-7 text-[hsl(var(--muted-foreground))]">Progress is evidence that you returned. It is not a test you can fail.</p></div>
     <section className="grid gap-3 sm:grid-cols-3" aria-label="Progress summary"><StatPill icon={CheckCircle2} label="Lessons complete" value={`${progress.completedLessons.length}`} accent /><StatPill icon={Sparkles} label="Day streak" value={`${progress.streak}`} /><StatPill icon={Clock3} label="Focus minutes" value={`${progress.totalFocusMinutes}`} /></section>
     <div className="mt-8 grid gap-8 lg:grid-cols-[1.1fr_.9fr]">
       <section className="surface rounded-3xl p-6 sm:p-8" aria-labelledby="path-heading"><div className="flex items-start justify-between"><div><p className="eyebrow">Learning path</p><h2 id="path-heading" className="mt-1 font-display text-3xl font-semibold">Foundations</h2></div><span className="rounded-full bg-[hsl(var(--secondary)/.5)] px-3 py-1 text-xs font-bold">{progress.completedLessons.length}/1 complete</span></div><div className="mt-8 flex gap-4"><span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${progress.completedLessons.includes(1) ? 'bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]' : 'bg-[hsl(var(--secondary))]'}`}>{progress.completedLessons.includes(1) ? <Check size={19} aria-hidden="true" /> : <BookOpen size={19} aria-hidden="true" />}</span><div className="flex-1"><p className="font-semibold">Find the main idea</p><p className="mt-1 text-sm leading-6 text-[hsl(var(--muted-foreground))]">Learn a simple way to find the big message in a paragraph.</p><div className="mt-3 flex flex-wrap items-center gap-3"><span className="text-xs text-[hsl(var(--muted-foreground))]">8 minutes</span>{progress.completedLessons.includes(1) ? <span className="text-xs font-bold text-[hsl(var(--primary))]">Complete</span> : <Link href="/study" className="button-quiet !px-0" data-testid="link-progress-study">Start lesson <ArrowRight size={15} aria-hidden="true" /></Link>}</div></div></div></section>
-      <section className="surface rounded-3xl p-6 sm:p-8" aria-labelledby="habit-heading"><div className="flex items-start justify-between"><div><p className="eyebrow">Your rhythm</p><h2 id="habit-heading" className="mt-1 font-display text-3xl font-semibold">Showing up</h2></div><span className="flex items-center gap-1 text-sm font-bold text-[hsl(var(--primary))]"><Sparkles size={15} aria-hidden="true" />{progress.streak} days</span></div><div className="habit-bar mt-6" aria-label="Activity over the last seven days">{bars.map((value, index) => <div className="habit-day" key={index}><div className={`habit-column ${index === 6 ? 'today' : ''}`} style={{ height: `${value ? 68 : 18 + (index % 3) * 5}%` }} /> <span>{['W', 'T', 'F', 'S', 'S', 'M', 'T'][index]}</span></div>)}</div><p className="mt-3 border-t border-[hsl(var(--border))] pt-4 text-sm leading-6 text-[hsl(var(--muted-foreground))]">A regular rhythm can be tiny. Even ten minutes is a meaningful return.</p></section>
+      <section className="surface rounded-3xl p-6 sm:p-8" aria-labelledby="habit-heading"><div className="flex items-start justify-between"><div><p className="eyebrow">Your rhythm</p><h2 id="habit-heading" className="mt-1 font-display text-3xl font-semibold">Showing up</h2></div><span className="flex items-center gap-1 text-sm font-bold text-[hsl(var(--primary))]"><Sparkles size={15} aria-hidden="true" />{progress.streak} days</span></div><div className="habit-bar mt-6" aria-label="Activity over the last seven days">{bars.map((value, index) => <div className="habit-day" key={value.day} title={`${value.day}: ${value.active ? 'Study activity recorded' : 'No activity recorded'}`}><div className={`habit-column ${index === 6 ? 'today' : ''}`} style={{ height: `${value.active ? 68 : 0}%` }} /> <span>{value.label}</span></div>)}</div><p className="mt-3 border-t border-[hsl(var(--border))] pt-4 text-sm leading-6 text-[hsl(var(--muted-foreground))]">A regular rhythm can be tiny. Even ten minutes is a meaningful return.</p></section>
     </div>
     <section className="mt-8 grid gap-8 lg:grid-cols-[.8fr_1.2fr]">
       <div className="soft-surface rounded-3xl p-6 sm:p-8"><p className="eyebrow">Practice snapshot</p><h2 className="mt-1 font-display text-3xl font-semibold">Quiet confidence</h2><div className="mt-6 flex items-end gap-3"><span className="font-display text-6xl font-semibold">{accuracy}%</span><span className="pb-2 text-sm text-[hsl(var(--muted-foreground))]">practice accuracy</span></div><p className="mt-3 text-sm leading-6 text-[hsl(var(--muted-foreground))]">{progress.practiceAnswered ? `${progress.practiceCorrect} of ${progress.practiceAnswered} answers felt right.` : 'Complete the practice question to make this snapshot yours.'}</p></div>
@@ -258,7 +303,8 @@ function NotFoundPage() {
 
 function Router() {
   const { progress, update } = useLocalProgress();
-  return <AppShell progress={progress} update={update}><Switch><Route path="/"><HomePage progress={progress} /></Route><Route path="/study"><StudyPage progress={progress} update={update} /></Route><Route path="/focus"><FocusPage progress={progress} update={update} /></Route><Route path="/progress"><ProgressPage progress={progress} update={update} /></Route><Route component={NotFoundPage} /></Switch></AppShell>;
+  const timer = useFocusTimer((duration) => update({ sessions: progress.sessions + 1, totalFocusMinutes: progress.totalFocusMinutes + duration }));
+  return <AppShell progress={progress} update={update}><Switch><Route path="/"><HomePage progress={progress} /></Route><Route path="/study"><StudyPage progress={progress} update={update} /></Route><Route path="/focus"><FocusPage progress={progress} timer={timer} /></Route><Route path="/progress"><ProgressPage progress={progress} update={update} /></Route><Route component={NotFoundPage} /></Switch></AppShell>;
 }
 
 function RoutedErrorBoundary({ children }: { children: ReactNode }) {
