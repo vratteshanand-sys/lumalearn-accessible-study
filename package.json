@@ -7,7 +7,8 @@
     "build": "pnpm run typecheck && pnpm -r --if-present run build",
     "typecheck:libs": "tsc --build",
     "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --filter \"./scripts\" --if-present run typecheck",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "build:vercel": "node node_modules/typescript/bin/tsc --build lib/api-client-react && node node_modules/typescript/bin/tsc -p artifacts/lumalearn-study/tsconfig.json --noEmit && PORT=3000 BASE_PATH=/ node artifacts/lumalearn-study/node_modules/vite/bin/vite.js build --config artifacts/lumalearn-study/vite.config.ts"
   },
   "private": true,
   "dependencies": {
@@ -16,5 +17,8 @@
   "devDependencies": {
     "prettier": "^3.9.6",
     "typescript": "~5.9.3"
+  },
+  "engines": {
+    "node": "24.x"
   }
 }

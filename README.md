@@ -31,3 +31,7 @@ The Base44 deployment imports this frontend's verified static production build. 
 - Focus completion updates run outside the timer's state updater.
 
 Progress stays in the current browser. Streaks and the seven-day chart use recorded local calendar dates from lesson and focus completions. Older totals are preserved, but historical activity dates are not invented. Focus sessions use elapsed time, catch up after background-tab throttling, and continue while navigating within the app; a full reload closes an unfinished timer.
+
+## Release and deployment preparation
+
+See [RELEASE.md](RELEASE.md) for Vercel configuration, verification results and release limitations. Separate LinkedIn copy and a screenshot sequence are in [PROJECT_POSTS.md](PROJECT_POSTS.md). Deployment configuration is prepared; no new Vercel production release is claimed until its status is verified.

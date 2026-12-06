@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npx --yes pnpm@11.25.0 --config.manage-package-manager-versions=false install --frozen-lockfile --ignore-scripts --filter @workspace/lumalearn-study...",
+  "buildCommand": "npm run build:vercel",
+  "outputDirectory": "artifacts/lumalearn-study/dist/public",
+  "routes": [
+    {
+      "handle": "filesystem"
+    },
+    {
+      "src": "/(.*)",
+      "dest": "/index.html"
+    }
+  ]
+}
